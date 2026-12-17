@@ -1,0 +1,15 @@
+﻿# Build outputs
+bin/
+obj/
+GameLauncherData/
+publish/GameLauncherData/
+
+# IDE
+.vs/
+.idea/
+*.user
+*.suo
+
+# Local app data
+settings.json
+library.json
