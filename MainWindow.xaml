@@ -76,8 +76,9 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <Button Content="扫描游戏" Style="{StaticResource PrimaryButton}" Click="Scan_Click"
-                            Padding="18,9" FontSize="13.5"/>
+                    <Button Content="重新扫描" Style="{StaticResource PrimaryButton}" Click="Scan_Click"
+                            Padding="18,9" FontSize="13.5"
+                            ToolTip="检查磁盘并更新游戏列表和扫描缓存，可能需要一些时间"/>
                     <Button Grid.Column="1" Content="＋ 添加 exe" Style="{StaticResource FlatButton}"
                             Click="AddGame_Click" Margin="8,0,0,0" Padding="12,9" FontSize="12.5"/>
                 </Grid>
@@ -167,7 +168,7 @@
                         </Style>
                     </StackPanel.Style>
                     <TextBlock Text="选择左侧的游戏" FontSize="18" Foreground="#6F7989" HorizontalAlignment="Center"/>
-                    <TextBlock Text="点击“扫描游戏”重新收集本机游戏；找不到的可以直接添加 exe。"
+                    <TextBlock Text="已加载上次扫描结果；点“重新扫描”可刷新，找不到的直接添加 exe。"
                                FontSize="12" Foreground="#586273" Margin="0,8,0,0" HorizontalAlignment="Center"/>
                 </StackPanel>
             </Grid>

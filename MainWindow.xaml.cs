@@ -92,7 +92,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _library = _store.LoadLibrary();
         _artwork.ApiKey = _settings.SteamGridDbApiKey;
 
-        await ScanAsync();
+        // 优先读取上次扫描的缓存，避免每次启动都重新扫描磁盘。
+        if (!await LoadCacheAsync())
+            await ScanAsync();
     }
 
     private async Task ScanAsync()
@@ -114,46 +116,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         try
         {
             var scan = await Task.Run(() => _scanner.Scan(progress, cts.Token), cts.Token);
-            var games = scan.Games;
-            var manualRecords = _library.ManualGames.ToList();
-
-            await Task.Run(() =>
-            {
-                foreach (var game in games)
-                {
-                    if (game.Icon is null && game.ExePath is not null)
-                        game.Icon = _iconService.GetIcon(game.ExePath);
-                }
-            }, cts.Token);
-
             if (cts.IsCancellationRequested) return;
 
-            _all.Clear();
-            _all.AddRange(games.Where(g => !_library.HiddenKeys.Contains(g.Key)));
+            var games = scan.Games;
+            _store.SaveScanCache(ScanCache.FromGames(
+                games, scan.Truncated, scan.DirectoriesScanned, DateTime.UtcNow));
 
-            foreach (var record in manualRecords)
-            {
-                if (string.IsNullOrWhiteSpace(record.ExePath) || !File.Exists(record.ExePath)) continue;
+            await Task.Run(() => AssignIcons(games), cts.Token);
+            if (cts.IsCancellationRequested) return;
 
-                var key = "exe:" + record.ExePath.Trim().Trim('"').Replace('/', '\\').ToLowerInvariant();
-                _library.HiddenKeys.Remove(key);
-                if (_all.Any(g => string.Equals(g.Key, key, StringComparison.OrdinalIgnoreCase))) continue;
-
-                var entry = new GameEntry
-                {
-                    Title = string.IsNullOrWhiteSpace(record.Title) ? GetGameTitle(record.ExePath) : record.Title,
-                    Source = "手动添加",
-                    InstallPath = Path.GetDirectoryName(record.ExePath) ?? "",
-                    LaunchTarget = record.ExePath,
-                    ExePath = record.ExePath,
-                    IsManual = true
-                };
-                entry.Icon = _iconService.GetIcon(record.ExePath);
-                _all.Add(entry);
-            }
-
-            _store.SaveLibrary(_library);
-            ApplyFilter();
+            SetAutoGames(games);
 
             Status = scan.Truncated
                 ? $"共 {_all.Count} 个游戏（目录过多，扫描已提前结束，可手动添加）"
@@ -166,6 +138,70 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         catch (Exception ex)
         {
             Status = "扫描失败：" + ex.Message;
+        }
+    }
+
+    private async Task<bool> LoadCacheAsync()
+    {
+        var cache = _store.LoadScanCache();
+        if (cache is null) return false;
+
+        var games = cache.ToGames();
+
+        // 本地游戏的可执行文件不存在时，不显示陈旧条目；Steam 游戏通过协议启动，保留。
+        games = games.Where(g =>
+            g.SteamAppId.HasValue ||
+            (!string.IsNullOrWhiteSpace(g.ExePath) && File.Exists(g.ExePath))).ToList();
+
+        if (games.Count == 0 && cache.Games.Count > 0) return false;
+
+        await Task.Run(() => AssignIcons(games));
+
+        SetAutoGames(games);
+
+        var scannedAt = cache.ScannedAtUtc.ToLocalTime();
+        Status = cache.Truncated
+            ? $"共 {_all.Count} 个游戏 · 已缓存（上次扫描未完成）"
+            : $"共 {_all.Count} 个游戏 · 已缓存 {scannedAt:MM-dd HH:mm}";
+        return true;
+    }
+
+    private void SetAutoGames(IEnumerable<GameEntry> autoGames)
+    {
+        _all.Clear();
+        _all.AddRange(autoGames.Where(g => !_library.HiddenKeys.Contains(g.Key)));
+
+        foreach (var record in _library.ManualGames.ToList())
+        {
+            if (string.IsNullOrWhiteSpace(record.ExePath) || !File.Exists(record.ExePath)) continue;
+
+            var key = "exe:" + record.ExePath.Trim().Trim('"').Replace('/', '\\').ToLowerInvariant();
+            _library.HiddenKeys.Remove(key);
+            if (_all.Any(g => string.Equals(g.Key, key, StringComparison.OrdinalIgnoreCase))) continue;
+
+            var entry = new GameEntry
+            {
+                Title = string.IsNullOrWhiteSpace(record.Title) ? GetGameTitle(record.ExePath) : record.Title,
+                Source = "手动添加",
+                InstallPath = Path.GetDirectoryName(record.ExePath) ?? "",
+                LaunchTarget = record.ExePath,
+                ExePath = record.ExePath,
+                IsManual = true
+            };
+            entry.Icon = _iconService.GetIcon(record.ExePath);
+            _all.Add(entry);
+        }
+
+        _store.SaveLibrary(_library);
+        ApplyFilter();
+    }
+
+    private void AssignIcons(IEnumerable<GameEntry> games)
+    {
+        foreach (var game in games)
+        {
+            if (game.Icon is null && game.ExePath is not null)
+                game.Icon = _iconService.GetIcon(game.ExePath);
         }
     }
 
@@ -285,7 +321,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Status = "已添加 " + title;
     }
 
-    private void Settings_Click(object sender, RoutedEventArgs e)
+    private async void Settings_Click(object sender, RoutedEventArgs e)
     {
         var window = new SettingsWindow(_settings.SteamGridDbApiKey, _library.HiddenKeys.Count) { Owner = this };
         if (window.ShowDialog() != true) return;
@@ -298,7 +334,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             _library.HiddenKeys.Clear();
             _store.SaveLibrary(_library);
-            _ = ScanAsync();
+            // 优先从扫描缓存恢复，避免为了恢复隐藏项再完整扫描一次。
+            if (!await LoadCacheAsync()) await ScanAsync();
             return;
         }
 

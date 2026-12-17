@@ -1,5 +1,7 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using GameLauncher.Models;
 
 namespace GameLauncher.Services;
 
@@ -10,25 +12,34 @@ public static class AppPaths
         var local = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameLauncher");
 
+        if (TryPrepare(local))
+        {
+            DataDir = local;
+        }
+        else
+        {
+            // 用户目录不可写时（例如受限/便携环境），退回到程序目录。
+            var fallback = Path.Combine(AppContext.BaseDirectory, "GameLauncherData");
+            DataDir = TryPrepare(fallback) ? fallback : local;
+        }
+    }
+
+    private static bool TryPrepare(string dir)
+    {
         try
         {
-            Directory.CreateDirectory(local);
-            Directory.CreateDirectory(Path.Combine(local, "cache"));
-            DataDir = local;
+            Directory.CreateDirectory(dir);
+            Directory.CreateDirectory(Path.Combine(dir, "cache"));
+
+            // 仅创建目录不够，部分受限环境允许建目录但禁止写文件。
+            var probe = Path.Combine(dir, ".write-test");
+            File.WriteAllText(probe, "");
+            File.Delete(probe);
+            return true;
         }
         catch
         {
-            // 用户目录不可写时（例如受限环境），退回到程序目录，方便便携使用。
-            DataDir = Path.Combine(AppContext.BaseDirectory, "GameLauncherData");
-            try
-            {
-                Directory.CreateDirectory(DataDir);
-                Directory.CreateDirectory(Path.Combine(DataDir, "cache"));
-            }
-            catch
-            {
-                // 仍然不可写时，后续写入都会被各自的安全包装忽略。
-            }
+            return false;
         }
     }
 
@@ -36,6 +47,7 @@ public static class AppPaths
     public static string CacheDir => Path.Combine(DataDir, "cache");
     public static string SettingsFile => Path.Combine(DataDir, "settings.json");
     public static string LibraryFile => Path.Combine(DataDir, "library.json");
+    public static string ScanCacheFile => Path.Combine(DataDir, "scan-cache.json");
     public static string LogFile => Path.Combine(DataDir, "log.txt");
 
     public static void Ensure()
@@ -74,6 +86,13 @@ public sealed class DataStore
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
+        PropertyNameCaseInsensitive = true
+    };
+
+    private static readonly JsonSerializerOptions CacheJsonOptions = new()
+    {
+        WriteIndented = false,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         PropertyNameCaseInsensitive = true
     };
 
@@ -128,6 +147,39 @@ public sealed class DataStore
         catch
         {
             // 忽略写入失败。
+        }
+    }
+
+    public ScanCache? LoadScanCache()
+    {
+        try
+        {
+            if (!File.Exists(AppPaths.ScanCacheFile)) return null;
+
+            var cache = JsonSerializer.Deserialize<ScanCache>(
+                File.ReadAllText(AppPaths.ScanCacheFile), CacheJsonOptions);
+            return cache is { Version: ScanCache.CurrentVersion } ? cache : null;
+        }
+        catch
+        {
+            // 缓存损坏或版本不匹配时回退到完整扫描。
+        }
+
+        return null;
+    }
+
+    public void SaveScanCache(ScanCache cache)
+    {
+        try
+        {
+            AppPaths.Ensure();
+            var temp = AppPaths.ScanCacheFile + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(cache, CacheJsonOptions));
+            File.Move(temp, AppPaths.ScanCacheFile, true);
+        }
+        catch
+        {
+            // 缓存写入失败不影响正常使用，下次会重新扫描。
         }
     }
 }

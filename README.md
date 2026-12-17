@@ -14,7 +14,8 @@
 - **图标**：自动从 exe 提取
 - **封面（可选）**：配置 SteamGridDB API Key 后给本地游戏匹配竖版封面；Steam 游戏自动使用 Steam 官方封面
 - **使用**：搜索、双击启动、打开所在文件夹、移出列表、恢复隐藏项、手动添加 exe
-- **数据位置**：`%LocalAppData%\GameLauncher`，扫描结果每次启动时重新生成
+- **扫描缓存**：扫描结果保存为 `scan-cache.json`，下次启动直接读取，不再重新扫描；点“重新扫描”才会刷新。缓存只保存游戏名和路径，不保存图片，文件通常只有几 KB
+- **数据位置**：`%LocalAppData%\GameLauncher`，包含设置、手动添加项、隐藏项和扫描缓存
 
 ## 运行
 
@@ -32,7 +33,7 @@ publish\GameLauncher.exe
 dotnet run --project GameLauncher.csproj
 ```
 
-首次启动会自动扫描。如果某个游戏没有被发现，点左下角 **＋ 添加 exe** 手动添加。
+首次启动会自动扫描并生成缓存；以后启动直接读取缓存。如果某个游戏没有被发现，点左下角 **＋ 添加 exe** 手动添加，或点 **重新扫描** 刷新列表。
 
 ## SteamGridDB（可选）
 
@@ -71,7 +72,8 @@ dotnet publish -c Release -o publish
 
 ## 隐私
 
-- 所有游戏列表、设置都只保存在本地
+- 所有游戏列表、设置、扫描缓存都只保存在本地
+- 扫描缓存只保存游戏名称和路径，不保存图标或封面图片
 - 联网只用于：Steam 游戏封面下载；以及配置 API Key 后查询 SteamGridDB
 - 个人使用下载的封面素材请遵守相应版权
 
@@ -79,6 +81,8 @@ dotnet publish -c Release -o publish
 
 | 文件 | 作用 |
 |---|---|
+| `Models/ScanCache.cs` | 扫描缓存的数据结构（只保存名称和路径） |
+| `Services/AppPaths.cs` | 数据目录，以及设置、手动项、隐藏项、扫描缓存的读写 |
 | `Services/GameScanner.cs` | 扫描调度、去重、深度控制 |
 | `Services/GameHeuristics.cs` | 游戏特征与命名规则 |
 | `Services/SteamScanner.cs` | Steam 库扫描 |
